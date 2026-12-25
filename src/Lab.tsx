@@ -3,6 +3,7 @@ import { zipSync, strToU8 } from 'fflate'
 import { KANA, sameSound, shuffle, type Kana } from './kana'
 import { Microphone } from './audio/microphone'
 import { encodeWav } from './audio/wav'
+import { download } from './download'
 import { listenFor, loadEngine } from './engines/listen'
 import type { PhonemeEngine } from './engines/phoneme'
 import { listenWebSpeech, matches, webSpeechAvailable } from './engines/webSpeech'
@@ -108,10 +109,7 @@ export function Lab({ onExit }: { onExit: () => void }) {
 
   function exportZip() {
     const files = { 'trials.json': strToU8(JSON.stringify({ userAgent: navigator.userAgent, trials }, null, 1)), ...clips.current }
-    const url = URL.createObjectURL(new Blob([zipSync(files, { level: 1 })], { type: 'application/zip' }))
-    const a = Object.assign(document.createElement('a'), { href: url, download: 'kana-m0.zip' })
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 10000)
+    download(zipSync(files, { level: 1 }) as Uint8Array<ArrayBuffer>, 'kana-lab.zip', 'application/zip')
   }
 
   function clearAll() {

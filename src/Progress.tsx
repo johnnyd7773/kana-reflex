@@ -1,5 +1,7 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { countClips, deleteClips, loadClips, zipClips } from './clips'
 import { cardsOf } from './deck'
+import { download } from './download'
 import { exportLog, importLog, loadLog } from './log'
 import { daily, LEVELS, masteryOf, weakest, type Mastery } from './mastery'
 import type { Mode } from './practice'
@@ -23,11 +25,23 @@ export function Progress({ initial, onExit, onWeak }: { initial: Mode; onExit: (
   const detail = picked ? all.get(picked) : undefined
   const count = (id: string) => [...all.values()].filter((m) => m.level === id).length
 
-  function save() {
-    const url = URL.createObjectURL(new Blob([exportLog(log)], { type: 'application/json' }))
-    Object.assign(document.createElement('a'), { href: url, download: 'kana-practice.json' }).click()
-    setTimeout(() => URL.revokeObjectURL(url), 10000)
+  const [clips, setClips] = useState(0)
+  const [clipMessage, setClipMessage] = useState('')
+  const refreshClips = () => countClips().then(setClips, () => setClipMessage('這個瀏覽器無法保存錄音'))
+  useEffect(() => { void refreshClips() }, [])
+
+  async function saveClips() {
+    try { download(zipClips(await loadClips()), 'kana-clips.zip', 'application/zip') }
+    catch { setClipMessage('匯出失敗，請再試一次') }
   }
+
+  async function clearClips() {
+    if (!confirm(`刪除這 ${clips} 段錄音？刪除後無法復原。`)) return
+    try { await deleteClips(); setClipMessage('已刪除') } catch { setClipMessage('刪除失敗，請再試一次') }
+    void refreshClips()
+  }
+
+  const save = () => download(exportLog(log), 'kana-practice.json', 'application/json')
 
   async function restore(f: File | undefined) {
     if (!f) return
@@ -86,7 +100,16 @@ export function Progress({ initial, onExit, onWeak }: { initial: Mode; onExit: (
         {days.length > 7 && !showAll && <button className="plain" onClick={() => setShowAll(true)}>顯示全部 {days.length} 天</button>}
       </> : <p>還沒有練習紀錄。</p>}
 
-      <h2>備份</h2>
+      <h2>判錯的錄音</h2>
+      <p>{clips ? `已保留 ${clips} 段。` : '目前沒有錄音。'}</p>
+      <p className="note">練習時按「我念對了」，app 會留下你最後念的那一段，供改善辨識使用。錄音只存在這支裝置，不會上傳，最多保留 500 段。</p>
+      <div className="row">
+        <button disabled={!clips} onClick={() => void saveClips()}>匯出錄音</button>
+        <button disabled={!clips} onClick={() => void clearClips()}>刪除錄音</button>
+      </div>
+      <p className="status" role="status">{clipMessage}</p>
+
+      <h2>備份練習紀錄</h2>
       <p className="note">紀錄只存在這個瀏覽器。清除網站資料前，請先匯出。</p>
       <div className="row">
         <button disabled={!log.length} onClick={save}>匯出紀錄</button>

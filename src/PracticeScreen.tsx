@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Microphone } from './audio/microphone'
 import { listenFor, loadEngine } from './engines/listen'
+import { saveClip } from './clips'
 import { buildDeck, buildWeakDeck } from './deck'
 import { loadLog, saveResult } from './log'
 import { REVEAL_AFTER, summarizeRound, type Card, type CardResult, type Mode } from './practice'
@@ -67,18 +68,28 @@ export function Practice({ mode, weakOnly, onExit }: { mode: Mode; weakOnly: boo
       let action: 'skipped' | 'override' | null = null
       act.current = (a) => { action = a; one.abort() }
       let misses = 0
+      let last: { clip: Float32Array; heard: string; margin: number | null } | null = null
+      const mistakes: string[] = []
       let reactionMs: number | null = null
       const show = (feedback: Feedback, heard = '') =>
         setView({ card, index: i + 1, total, misses, heard, feedback })
       const result = (outcome: CardResult['outcome']): CardResult =>
-        ({ face: card.face, kana: card.kana.kana, misses, outcome, reactionMs, at: Date.now() })
+        ({ face: card.face, kana: card.kana.kana, misses, outcome, reactionMs, at: Date.now(), ...(mistakes.length ? { heard: mistakes } : {}) })
       try {
         show('listening')
         const shownAt = performance.now()
         let heard = ''
         for (;;) {
           const r = await listenFor(card.kana, mic, engine, one.signal, () => show('checking', heard))
-          if (!r) return action && !ctl.signal.aborted ? result(action) : null
+          if (!r) {
+            if (!action || ctl.signal.aborted) return null
+            const done = result(action)
+            // 使用者說念對了，代表最後這段是 app 誤判，留下來供調校
+            if (action === 'override' && last)
+              saveClip({ face: done.face, kana: done.kana, heard: last.heard, margin: last.margin, at: done.at }, last.clip)
+                .catch(() => {}) // 無痕模式或空間不足時仍可練習
+            return done
+          }
           // 只有第一次開口才反映「看到就念出來」的速度
           reactionMs ??= Math.max(0, Math.round(r.seg.startMs - shownAt))
           if (r.verdict.accepted) {
@@ -89,6 +100,8 @@ export function Practice({ mode, weakOnly, onExit }: { mode: Mode; weakOnly: boo
           }
           misses++
           heard = r.verdict.heard
+          mistakes.push(heard)
+          last = { clip: r.seg.clip, heard, margin: r.verdict.margin }
           show('wrong', heard)
           // 提示音播完才繼續收音，避免被當成使用者的聲音
           await mic.tone('wrong')

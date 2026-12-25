@@ -34,7 +34,7 @@ export function App() {
       </fieldset>
       <button className="primary" onClick={() => setScreen('practice')}>開始練習（46 張）</button>
       <div className="row"><button onClick={() => setScreen('progress')}>熟練度與紀錄</button></div>
-      <p className="note">需要使用麥克風。聲音只在這支裝置上判斷，不會上傳。第一次使用會下載 123 MB 的辨識模型，建議連上 Wi-Fi。</p>
+      <p className="note">需要使用麥克風。聲音只在這支裝置上判斷，不會上傳；按「我念對了」時，會在裝置上留下那段錄音，供改善辨識使用。第一次使用會下載 123 MB 的辨識模型，建議連上 Wi-Fi。</p>
       <button className="plain" onClick={() => setScreen('lab')}>辨識測試</button>
     </main>
   )

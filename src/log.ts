@@ -9,6 +9,7 @@ const isResult = (r: any): r is CardResult =>
   !!r && FACES.has(r.face) && KANA.some((k) => k.kana === r.kana) && Number.isInteger(r.misses) && r.misses >= 0
   && ['passed', 'override', 'skipped'].includes(r.outcome)
   && (r.reactionMs === null || (Number.isFinite(r.reactionMs) && r.reactionMs >= 0)) && Number.isFinite(r.at)
+  && (r.heard === undefined || (Array.isArray(r.heard) && r.heard.every((h: unknown) => typeof h === 'string')))
 
 const clean = (x: unknown): CardResult[] => (Array.isArray(x) ? x.filter(isResult) : [])
 

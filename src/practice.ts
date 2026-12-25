@@ -11,7 +11,7 @@ export const REVEAL_AFTER = 3
 export interface Card { kana: Kana; face: string }
 /** passed：念對；override：使用者按「我念對了」；skipped：跳過 */
 export type Outcome = 'passed' | 'override' | 'skipped'
-export interface CardResult { face: string; kana: string; misses: number; outcome: Outcome; reactionMs: number | null; at: number }
+export interface CardResult { face: string; kana: string; misses: number; outcome: Outcome; reactionMs: number | null; at: number; heard?: string[] /* 每次判錯時聽成什麼 */ }
 
 export const toKatakana = (s: string) => s.replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60))
 

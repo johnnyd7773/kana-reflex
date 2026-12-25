@@ -1,4 +1,7 @@
+import { strFromU8, unzipSync } from 'fflate'
 import { expect, test } from 'vitest'
+import { encodeWav } from './audio/wav'
+import { zipClips } from './clips'
 import { KANA, sameSound } from './kana'
 import { judge, TOLERANCE } from './engines/judge'
 import { vowelBrightness } from './audio/vowel'
@@ -129,6 +132,14 @@ test('加強弱項：最弱 10 個字各兩次', () => {
   expect(buildWeakDeck('hiragana', [log[0]])).toHaveLength(2)
 })
 
+test('匯出誤判錄音：資訊與音檔對得上', () => {
+  const wav = encodeWav(Float32Array.from([0, .5, -.5]))
+  const files = unzipSync(zipClips([{ face: 'ロ', kana: 'ろ', heard: 'no', margin: -20, at: 123, wav }]))
+  expect(Object.keys(files).sort()).toEqual(['001_ro_123.wav', 'clips.json'])
+  expect(files['001_ro_123.wav']).toEqual(wav)
+  expect(JSON.parse(strFromU8(files['clips.json'])).clips).toEqual([{ file: '001_ro_123.wav', face: 'ロ', kana: 'ろ', heard: 'no', margin: -20, at: 123 }])
+})
+
 test('每天的紀錄依本地日期彙整', () => {
   const at = (d: number, h: number) => new Date(2026, 0, d, h).getTime()
   const d = daily([res('あ', 500, 0, 'passed', at(1, 23)), res('い', 900, 1, 'passed', at(2, 0)), res('う', 700, 0, 'passed', at(2, 9))])
@@ -139,6 +150,8 @@ test('備份可還原、不重複，並拒絕無關檔案', () => {
   const a = res('あ', 500, 0, 'passed', 1), b = res('ア', 500, 0, 'passed', 2)
   expect(mergeLog([a], exportLog([a, b]))).toEqual({ log: [a, b], added: 1 })
   expect(mergeLog([a], JSON.stringify({ app: 'kana-reflex', results: [{ ...b, face: '<b>' }, null, { ...b, at: 'x' }] })).added).toBe(0)
+  const h = { ...a, misses: 1, heard: ['no'] }
+  expect(mergeLog([], exportLog([h])).log).toEqual([h])
   expect(() => mergeLog([], '{"trials":[]}')).toThrow('不是練習紀錄檔')
   expect(() => mergeLog([], 'x')).toThrow('不是練習紀錄檔')
 })

@@ -1,6 +1,6 @@
 import { SAMPLE_RATE } from './segmenter'
 
-export function encodeWav(samples: Float32Array): Uint8Array {
+export function encodeWav(samples: Float32Array): Uint8Array<ArrayBuffer> {
   const view = new DataView(new ArrayBuffer(44 + samples.length * 2))
   const str = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)))
   str(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); str(8, 'WAVEfmt ')
