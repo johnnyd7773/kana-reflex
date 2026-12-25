@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.local
+*.onnx
+*.zip
+# 個人錄音，不可公開
+測試檔案/
