@@ -7,10 +7,12 @@ import { download } from './download'
 import { listenFor, loadEngine } from './engines/listen'
 import type { PhonemeEngine } from './engines/phoneme'
 import { listenWebSpeech, matches, webSpeechAvailable } from './engines/webSpeech'
+import type { VoiceModel } from './engines/voice'
+import { loadVoiceModel } from './voiceProfile'
 import { summarize, type EngineId, type Task, type Trial } from './stats'
 
 const STORE = 'm0-trials'
-const NAMES: Record<EngineId, string> = { phoneme: '音素模型', webspeech: '瀏覽器內建' }
+const NAMES: Record<EngineId, string> = { voice: '聲音校正', phoneme: '音素模型（通用）', webspeech: '瀏覽器內建' }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const pct = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)}%`)
 
@@ -28,6 +30,8 @@ export function Lab({ onExit }: { onExit: () => void }) {
   const [card, setCard] = useState<Card | null>(null)
   const [last, setLast] = useState<Trial | null>(null)
   const [busy, setBusy] = useState(false)
+  const [voice, setVoice] = useState<VoiceModel | null>(null)
+  useEffect(() => { void loadVoiceModel().then((v) => { setVoice(v); if (v) setEngine('voice') }) }, [])
   const phoneme = useRef<PhonemeEngine | null>(null)
   const run = useRef<AbortController | null>(null)
   const skip = useRef<AbortController | null>(null)
@@ -44,7 +48,7 @@ export function Lab({ onExit }: { onExit: () => void }) {
     let mic: Microphone | null = null
     let lock: { release(): Promise<void> } | null = null
     try {
-      if (engine === 'phoneme') {
+      if (engine !== 'webspeech') {
         setStatus('開啟麥克風…')
         mic = await Microphone.open()
         phoneme.current = await loadEngine(setStatus)
@@ -83,7 +87,7 @@ export function Lab({ onExit }: { onExit: () => void }) {
   async function attempt(target: Kana, spoken: Kana, mic: Microphone | null, signal: AbortSignal): Promise<Trial | null> {
     const base = { engine, task, target: target.kana, spoken: spoken.kana, at: Date.now() }
     if (mic) {
-      const r = await listenFor(target, mic, phoneme.current!, signal, () => setStatus('判斷中…'))
+      const r = await listenFor(target, mic, phoneme.current!, signal, { onHeard: () => setStatus('判斷中…'), voice: engine === 'voice' ? voice : null })
       if (!r) return null
       const { seg, verdict } = r
       const latencyMs = Math.round(performance.now() - seg.endMs)
@@ -142,10 +146,10 @@ export function Lab({ onExit }: { onExit: () => void }) {
       <h1>假名辨識測試</h1>
       <fieldset disabled={busy}>
         <legend>辨識方式</legend>
-        {(['phoneme', 'webspeech'] as const).map((id) => (
+        {(['voice', 'phoneme', 'webspeech'] as const).map((id) => (
           <label key={id}>
-            <input type="radio" name="engine" checked={engine === id} disabled={id === 'webspeech' && !webSpeechAvailable()} onChange={() => setEngine(id)} />
-            <span>{NAMES[id]}<small>{id === 'phoneme' ? '在手機上判斷，首次需下載 123 MB' : webSpeechAvailable() ? '聲音可能會送到瀏覽器廠商的伺服器' : '這個瀏覽器不支援'}</small></span>
+            <input type="radio" name="engine" checked={engine === id} disabled={id === 'webspeech' ? !webSpeechAvailable() : id === 'voice' && !voice} onChange={() => setEngine(id)} />
+            <span>{NAMES[id]}<small>{id === 'voice' ? (voice ? '用你的校正錄音判斷' : '完成聲音校正後才能使用') : id === 'phoneme' ? '在手機上判斷，首次需下載 123 MB' : webSpeechAvailable() ? '聲音可能會送到瀏覽器廠商的伺服器' : '這個瀏覽器不支援'}</small></span>
           </label>
         ))}
       </fieldset>
@@ -158,7 +162,7 @@ export function Lab({ onExit }: { onExit: () => void }) {
       {!busy && status && <p className="status">{status}</p>}
 
       <h2>累計成績</h2>
-      {(['phoneme', 'webspeech'] as const).map((id) => {
+      {(['voice', 'phoneme', 'webspeech'] as const).map((id) => {
         const s = summarize(trials, id)
         return (
           <section key={id}>

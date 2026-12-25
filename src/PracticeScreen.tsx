@@ -4,6 +4,7 @@ import { listenFor, loadEngine } from './engines/listen'
 import { saveClip } from './clips'
 import { buildDeck, buildWeakDeck } from './deck'
 import { loadLog, saveResult } from './log'
+import { activeVoiceModel } from './voiceProfile'
 import { REVEAL_AFTER, summarizeRound, type Card, type CardResult, type Mode } from './practice'
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -39,6 +40,7 @@ export function Practice({ mode, weakOnly, onExit }: { mode: Mode; weakOnly: boo
       try {
         mic = await Microphone.open()
         const engine = await loadEngine((s) => { if (!disposed) setStatus(s) })
+        const voice = await activeVoiceModel()
         if (disposed) return
         document.addEventListener('visibilitychange', onHide)
         lock = await (navigator as any).wakeLock?.request('screen').catch(() => null)
@@ -46,7 +48,7 @@ export function Practice({ mode, weakOnly, onExit }: { mode: Mode; weakOnly: boo
         if (!deck.length) { setStatus('目前沒有需要加強的字'); return }
         void navigator.storage?.persist?.() // 降低瀏覽器自動清掉紀錄的機會
         for (let i = 0; i < deck.length && !ctl.signal.aborted; i++) {
-          const r = await playCard(deck[i], i, deck.length, mic, engine)
+          const r = await playCard(deck[i], i, deck.length, mic, engine, voice)
           if (!r) break
           done.push(r)
           saveResult(r)
@@ -61,7 +63,7 @@ export function Practice({ mode, weakOnly, onExit }: { mode: Mode; weakOnly: boo
       }
     }
 
-    async function playCard(card: Card, i: number, total: number, mic: Microphone, engine: Awaited<ReturnType<typeof loadEngine>>): Promise<CardResult | null> {
+    async function playCard(card: Card, i: number, total: number, mic: Microphone, engine: Awaited<ReturnType<typeof loadEngine>>, voice: Awaited<ReturnType<typeof activeVoiceModel>>): Promise<CardResult | null> {
       const one = new AbortController()
       const relay = () => one.abort()
       ctl.signal.addEventListener('abort', relay)
@@ -74,19 +76,19 @@ export function Practice({ mode, weakOnly, onExit }: { mode: Mode; weakOnly: boo
       const show = (feedback: Feedback, heard = '') =>
         setView({ card, index: i + 1, total, misses, heard, feedback })
       const result = (outcome: CardResult['outcome']): CardResult =>
-        ({ face: card.face, kana: card.kana.kana, misses, outcome, reactionMs, at: Date.now(), ...(mistakes.length ? { heard: mistakes } : {}) })
+        ({ face: card.face, kana: card.kana.kana, misses, outcome, reactionMs, at: Date.now(), ...(mistakes.length ? { heard: mistakes } : {}), ...(voice ? { voice: true } : {}) })
       try {
         show('listening')
         const shownAt = performance.now()
         let heard = ''
         for (;;) {
-          const r = await listenFor(card.kana, mic, engine, one.signal, () => show('checking', heard))
+          const r = await listenFor(card.kana, mic, engine, one.signal, { onHeard: () => show('checking', heard), voice })
           if (!r) {
             if (!action || ctl.signal.aborted) return null
             const done = result(action)
             // 使用者說念對了，代表最後這段是 app 誤判，留下來供調校
             if (action === 'override' && last)
-              saveClip({ face: done.face, kana: done.kana, heard: last.heard, margin: last.margin, at: done.at }, last.clip)
+              saveClip({ face: done.face, kana: done.kana, heard: last.heard, margin: last.margin, at: done.at, voice: !!voice }, last.clip)
                 .catch(() => {}) // 無痕模式或空間不足時仍可練習
             return done
           }

@@ -2,8 +2,10 @@ import * as ort from 'onnxruntime-web/wasm'
 import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url'
 import mjsUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url'
 import { buildInput, rank } from './ctc'
+import { extraOutput, PAD, pool, voicedSpan } from './features'
 
 const MODEL_URL = 'https://huggingface.co/mnaoizyyy/charsiu-js-models/resolve/d22b7e9b99d5fb2bed3e10fa8014917c2a4403dd/japanese-hubert-base-phoneme-ctc/model_quantized.onnx'
+const FEATURE = 'layer_norm_19' // 第 9 層的輸出
 const CACHE = 'phoneme-model-v1'
 
 let session: ort.InferenceSession
@@ -11,7 +13,7 @@ let session: ort.InferenceSession
 async function fetchModel(): Promise<Uint8Array> {
   const cache = await caches.open(CACHE)
   const hit = await cache.match(MODEL_URL)
-  if (hit) return new Uint8Array(await hit.arrayBuffer())
+  if (hit) return withFeature(await hit.blob())
   const res = await fetch(MODEL_URL)
   if (!res.ok || !res.body) throw new Error(`模型下載失敗（${res.status}）`)
   const total = Number(res.headers.get('content-length')) || 122970180
@@ -27,8 +29,10 @@ async function fetchModel(): Promise<Uint8Array> {
   const blob = new Blob(chunks)
   // 空間不足時仍可使用，只是下次要重新下載
   await cache.put(MODEL_URL, new Response(blob)).catch(() => {})
-  return new Uint8Array(await blob.arrayBuffer())
+  return withFeature(blob)
 }
+
+const withFeature = async (model: Blob) => new Uint8Array(await new Blob([model, extraOutput(FEATURE)]).arrayBuffer())
 
 async function load() {
   // 執行緒必須從獨立檔案啟動，否則會重複載入這支 worker 而卡死
@@ -44,15 +48,23 @@ async function load() {
 
 async function infer(clip: Float32Array) {
   const x = buildInput(clip)
-  const out = await session.run({ input_values: new ort.Tensor('float32', x, [1, x.length]) })
+  const out = await session.run({ input_values: new ort.Tensor('float32', x, [1, x.length]) }, ['logits'])
   const { data, dims } = out.logits
   return rank(data as Float32Array, dims[1], dims[2])
+}
+
+/** 校正用：只聽一遍，取出中間層特徵 */
+async function features(clip: Float32Array) {
+  const x = new Float32Array(PAD * 2 + clip.length)
+  x.set(clip, PAD)
+  const out = (await session.run({ input_values: new ort.Tensor('float32', x, [1, x.length]) }, [FEATURE]))[FEATURE]
+  return pool(out.data as Float32Array, out.dims[1], out.dims[2], voicedSpan(clip))
 }
 
 async function handle(e: MessageEvent) {
   try {
     if (e.data.type === 'load') await load()
-    else postMessage({ type: 'result', id: e.data.id, ranked: await infer(e.data.clip) })
+    else postMessage({ type: 'result', id: e.data.id, value: await (e.data.type === 'features' ? features : infer)(e.data.clip) })
   } catch (err) {
     postMessage({ type: 'error', id: e.data.id, message: String(err) })
   }

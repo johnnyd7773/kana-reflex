@@ -1,4 +1,4 @@
-export type EngineId = 'webspeech' | 'phoneme'
+export type EngineId = 'webspeech' | 'phoneme' | 'voice'
 export type Task = 'correct' | 'wrong'
 
 export interface Trial {

@@ -3,6 +3,9 @@ import { expect, test } from 'vitest'
 import { encodeWav } from './audio/wav'
 import { zipClips } from './clips'
 import { KANA, sameSound } from './kana'
+import { extraOutput, pool, SEGMENTS, voicedSpan } from './engines/features'
+import { judgeVoice, trainVoice } from './engines/voice'
+import { checkVoice, type VoiceClip } from './voiceProfile'
 import { judge, TOLERANCE } from './engines/judge'
 import { vowelBrightness } from './audio/vowel'
 import { buildDeck, buildWeakDeck } from './deck'
@@ -138,6 +141,38 @@ test('匯出誤判錄音：資訊與音檔對得上', () => {
   expect(Object.keys(files).sort()).toEqual(['001_ro_123.wav', 'clips.json'])
   expect(files['001_ro_123.wav']).toEqual(wav)
   expect(JSON.parse(strFromU8(files['clips.json'])).clips).toEqual([{ file: '001_ro_123.wav', face: 'ロ', kana: 'ろ', heard: 'no', margin: -20, at: 123 }])
+})
+
+test('特徵：找出有聲範圍並分段平均', () => {
+  const clip = new Float32Array(9600)
+  clip.fill(.1, 3200, 6400)
+  const [a, b] = voicedSpan(clip)
+  expect(a).toBeLessThan(3200); expect(a).toBeGreaterThan(2400)
+  expect(b).toBeGreaterThan(6000); expect(b).toBeLessThan(6800)
+  expect(voicedSpan(new Float32Array(3200))).toEqual([0, 3200])
+  const T = 60, hidden = Float32Array.from({ length: T * 2 }, (_, i) => (i % 2 ? 1 : i / 2))
+  const x = pool(hidden, T, 2, [a, b])
+  expect(x).toHaveLength(SEGMENTS * 2)
+  for (let s = 1; s < SEGMENTS; s++) expect(x[s * 2]).toBeGreaterThan(x[s * 2 - 2])
+  expect(x[1]).toBeCloseTo(1)
+  expect([...pool(hidden, 5, 2, [90000, 99999])].every(Number.isFinite)).toBe(true)
+  expect([...extraOutput('ab')]).toEqual([0x3a, 6, 0x62, 4, 0x0a, 2, 97, 98])
+})
+
+test('個人化分類器學會各音，並找出不一致的錄音', () => {
+  const D = 60
+  let seed = 1
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - .5
+  const center = new Map(KANA.map((x) => [x.phones.join(' '), Array.from({ length: D }, rnd)]))
+  const make = (x: typeof KANA[number]) => Float32Array.from(center.get(x.phones.join(' '))!, (v) => v + rnd() * .2)
+  const clips: VoiceClip[] = [1, 2, 3].flatMap((round) => KANA.map((x) => ({ key: `${round}-${x.kana}`, round, kana: x.kana, at: 0, wav: new Uint8Array(), x: make(x) })))
+  const model = trainVoice(clips.map((c) => ({ phones: k(c.kana).phones.join(' '), x: c.x })))
+  expect(model.classes).toHaveLength(45) // お、を 同音
+  for (const x of KANA) expect(judgeVoice(model, x, make(x)).accepted, x.kana).toBe(true)
+  expect(judgeVoice(model, k('ろ'), make(k('の')))).toMatchObject({ accepted: false, heard: 'no' })
+  expect(checkVoice(clips)).toEqual({ accepted: 138, total: 138, unstable: [] })
+  clips.find((c) => c.key === '2-ろ')!.x = make(k('の'))
+  expect(checkVoice(clips).unstable.map((u) => u.kana)).toContain('ろ')
 })
 
 test('每天的紀錄依本地日期彙整', () => {

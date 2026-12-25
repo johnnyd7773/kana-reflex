@@ -39,3 +39,4 @@ progress::-webkit-progress-value { background: var(--accent) } progress::-moz-pr
 .grid [aria-pressed=true] { outline: 3px solid currentColor; outline-offset: -5px } .detail { min-height: 3.2em; margin: .75rem 0 0 }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums } th, td { text-align: right; padding: .5rem 0; border-bottom: 1px solid var(--line); font-weight: 400 }
 th:first-child { text-align: left } thead th { color: var(--soft); font-size: .85rem }
+.doubt .status { color: var(--bad) } .switch input { accent-color: var(--accent) } main ul:not([class]) { padding-left: 1.25rem }
