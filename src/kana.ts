@@ -2,7 +2,7 @@ export interface Kana { kana: string; romaji: string; phones: string[] }
 
 const rows: [string, string][] = [
   ['', 'あいうえお'], ['k', 'かきくけこ'], ['s', 'さしすせそ'], ['t', 'たちつてと'], ['n', 'なにぬねの'],
-  ['h', 'はひふへほ'], ['m', 'まみむめも'], ['r', 'らりるれろ'],
+  ['h', 'はひふへほ'], ['m', 'まみむめも'], ['y', 'や ゆ よ'], ['r', 'らりるれろ'],
 ]
 // [羅馬字, 模型音素]
 const special: Record<string, [string, string]> = {
@@ -10,14 +10,12 @@ const special: Record<string, [string, string]> = {
 }
 
 export const KANA: Kana[] = [
-  ...rows.flatMap(([c, chars]) => [...chars].map((kana, i) => {
+  ...rows.flatMap(([c, chars]) => [...chars].flatMap((kana, i) => {
+    if (kana === ' ') return []
     const v = 'aiueo'[i]
     const [romaji, phones] = special[kana] ?? [c + v, c ? `${c} ${v}` : v]
-    return { kana, romaji, phones: phones.split(' ') }
+    return [{ kana, romaji, phones: phones.split(' ') }]
   })),
-  { kana: 'や', romaji: 'ya', phones: ['y', 'a'] },
-  { kana: 'ゆ', romaji: 'yu', phones: ['y', 'u'] },
-  { kana: 'よ', romaji: 'yo', phones: ['y', 'o'] },
   { kana: 'わ', romaji: 'wa', phones: ['w', 'a'] },
   { kana: 'を', romaji: 'o', phones: ['o'] },
   { kana: 'ん', romaji: 'n', phones: ['N'] },

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Microphone } from './audio/microphone'
 import { listenFor, loadEngine } from './engines/listen'
-import { buildDeck, REVEAL_AFTER, saveResult, summarizeRound, type Card, type CardResult, type Mode } from './practice'
+import { buildDeck, buildWeakDeck } from './deck'
+import { loadLog, saveResult } from './log'
+import { REVEAL_AFTER, summarizeRound, type Card, type CardResult, type Mode } from './practice'
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 type Feedback = 'listening' | 'checking' | 'right' | 'wrong'
@@ -13,7 +15,7 @@ export function micError(e: Error) {
   return `發生錯誤：${e.message}`
 }
 
-export function Practice({ mode, onExit }: { mode: Mode; onExit: () => void }) {
+export function Practice({ mode, weakOnly, onExit }: { mode: Mode; weakOnly: boolean; onExit: () => void }) {
   const [round, setRound] = useState(0)
   const [status, setStatus] = useState('開啟麥克風…')
   const [failed, setFailed] = useState(false)
@@ -39,7 +41,9 @@ export function Practice({ mode, onExit }: { mode: Mode; onExit: () => void }) {
         if (disposed) return
         document.addEventListener('visibilitychange', onHide)
         lock = await (navigator as any).wakeLock?.request('screen').catch(() => null)
-        const deck = buildDeck(mode)
+        const deck = (weakOnly ? buildWeakDeck : buildDeck)(mode, loadLog())
+        if (!deck.length) { setStatus('目前沒有需要加強的字'); return }
+        void navigator.storage?.persist?.() // 降低瀏覽器自動清掉紀錄的機會
         for (let i = 0; i < deck.length && !ctl.signal.aborted; i++) {
           const r = await playCard(deck[i], i, deck.length, mic, engine)
           if (!r) break
@@ -95,7 +99,7 @@ export function Practice({ mode, onExit }: { mode: Mode; onExit: () => void }) {
 
     void run()
     return () => { disposed = true; ctl.abort() }
-  }, [mode, round])
+  }, [mode, weakOnly, round])
 
   if (results) return (
     <Summary results={results} onExit={onExit} onAgain={() => { setResults(null); setView(null); setStatus('開啟麥克風…'); setRound((n) => n + 1) }} />
@@ -142,7 +146,7 @@ function Summary({ results, onAgain, onExit }: { results: CardResult[]; onAgain:
         <h2>需要加強</h2>
         {s.missed.length ? (
           <ul className="missed">{s.missed.map((r) => (
-            <li key={r.at}><b lang="ja">{r.face}</b><small>{r.outcome === 'skipped' ? '跳過' : `錯 ${r.misses} 次`}</small></li>
+            <li key={r.at + r.face}><b lang="ja">{r.face}</b><small>{r.outcome === 'skipped' ? '跳過' : `錯 ${r.misses} 次`}</small></li>
           ))}</ul>
         ) : <p>全部一次念對。</p>}
       </>}

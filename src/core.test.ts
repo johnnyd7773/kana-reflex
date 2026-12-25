@@ -2,7 +2,10 @@ import { expect, test } from 'vitest'
 import { KANA, sameSound } from './kana'
 import { judge, TOLERANCE } from './engines/judge'
 import { vowelBrightness } from './audio/vowel'
-import { buildDeck, summarizeRound, toKatakana, type CardResult } from './practice'
+import { buildDeck, buildWeakDeck } from './deck'
+import { exportLog, mergeLog } from './log'
+import { daily, mastery } from './mastery'
+import { summarizeRound, toKatakana, type CardResult } from './practice'
 import { ctcLogProb, rank, VOCAB, REPEAT } from './engines/ctc'
 import { matches } from './engines/webSpeech'
 import { Segmenter } from './audio/segmenter'
@@ -12,6 +15,8 @@ const k = (c: string) => KANA.find((x) => x.kana === c)!
 
 test('46 個清音，音素都在模型詞彙表內', () => {
   expect(KANA).toHaveLength(46)
+  expect(KANA.map((x) => x.kana).join('')).toBe('あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん')
+  expect(k('ゆ')).toEqual({ kana: 'ゆ', romaji: 'yu', phones: ['y', 'u'] })
   for (const x of KANA) for (const p of x.phones) expect(VOCAB[p], x.kana).toBeGreaterThan(0)
   expect(sameSound(k('お'), k('を'))).toBe(true)
   expect(sameSound(k('お'), k('あ'))).toBe(false)
@@ -66,14 +71,76 @@ test('母音音色排除 a／o 混淆', () => {
   expect(vowelBrightness(new Float32Array(6400))).toBeNull()
 })
 
-test('三種模式的牌組', () => {
-  const kata = /^[ァ-ヶ]$/
-  for (const mode of ['hiragana', 'katakana', 'mixed'] as const) {
-    const deck = buildDeck(mode)
-    expect(new Set(deck.map((c) => c.kana.kana)).size).toBe(46)
-    expect(deck.filter((c) => kata.test(c.face))).toHaveLength({ hiragana: 0, katakana: 46, mixed: 23 }[mode])
+const res = (face: string, reactionMs: number | null, misses = 0, outcome: CardResult['outcome'] = 'passed', at = 0): CardResult =>
+  ({ face, kana: KANA.find((x) => x.kana === face || toKatakana(x.kana) === face)!.kana, misses, outcome, reactionMs, at })
+const times = <T,>(n: number, x: T) => Array.from({ length: n }, () => x)
+
+test('第一次練習：每個音各一張', () => {
+  for (const mode of ['hiragana', 'katakana'] as const) {
+    const deck = buildDeck(mode, [])
+    expect(new Set(deck.map((c) => c.face)).size).toBe(46)
+    expect(deck.every((c) => /[ァ-ヶ]/.test(c.face) === (mode === 'katakana'))).toBe(true)
   }
+  expect(new Set(buildDeck('mixed', []).map((c) => c.face)).size).toBe(46)
   expect(toKatakana('をんふ')).toBe('ヲンフ')
+})
+
+test('熟練度分級，且進步後會脫離弱項', () => {
+  const lv = (rs: CardResult[]) => mastery('あ', rs).level
+  const good = res('あ', 600), bad = res('あ', 600, 2), slow = res('あ', 4000), skip = res('あ', null, 0, 'skipped')
+  expect(lv([])).toBe('new')
+  expect(lv([bad])).toBe('weak')
+  expect(lv([skip])).toBe('weak')
+  expect(lv(times(5, slow))).toBe('weak')
+  expect(lv([good])).toBe('learning')
+  expect(lv(times(3, good))).toBe('mastered')
+  expect(lv([bad, bad, good, good, good, good])).toBe('mastered')
+  expect(lv([good, good, good, good, bad])).toBe('learning')
+  expect(lv([good, good, good, bad, bad])).toBe('weak')
+  expect(lv([res('あ', 600, 1, 'override')])).toBe('learning')
+})
+
+test('弱項更常出現，熟練的字仍會抽查，且不會連續重複', () => {
+  const faces = KANA.map((x) => x.kana)
+  const log = faces.flatMap((f, i) => (i < 6 ? [res(f, 600, 2)] : times(4, res(f, 600))))
+  for (let n = 0; n < 50; n++) {
+    const deck = buildDeck('hiragana', log)
+    expect(deck).toHaveLength(46)
+    const c = (f: string) => deck.filter((d) => d.face === f).length
+    for (const f of faces.slice(0, 6)) expect(c(f)).toBe(3)
+    for (const f of faces.slice(6)) expect(c(f)).toBeLessThanOrEqual(1)
+    deck.forEach((d, i) => { if (i) expect(d.face).not.toBe(deck[i - 1].face) })
+  }
+  const allWeak = buildDeck('hiragana', faces.map((f) => res(f, 600, 2)))
+  expect(new Set(allWeak.map((c) => c.face)).size).toBe(46)
+  const mostlyWeak = buildDeck('mixed', [...faces.map((f) => res(f, 600, 2)), ...faces.flatMap((f) => times(3, res(toKatakana(f), 600)))])
+  expect(mostlyWeak.filter((c) => /[ァ-ヶ]/.test(c.face))).toHaveLength(8)
+  expect(buildDeck('hiragana', faces.flatMap((f) => times(3, res(f, 600))))).toHaveLength(46)
+})
+
+test('加強弱項：最弱 10 個字各兩次', () => {
+  const faces = KANA.map((x) => x.kana)
+  const log = faces.slice(0, 12).map((f, i) => res(f, i < 10 ? 600 : 1500, i < 10 ? 1 : 0))
+  const deck = buildWeakDeck('hiragana', log)
+  expect(deck).toHaveLength(20)
+  expect(new Set(deck.map((c) => c.face))).toEqual(new Set(faces.slice(0, 10)))
+  deck.forEach((d, i) => { if (i) expect(d.face).not.toBe(deck[i - 1].face) })
+  expect(buildWeakDeck('hiragana', [])).toHaveLength(0)
+  expect(buildWeakDeck('hiragana', [log[0]])).toHaveLength(2)
+})
+
+test('每天的紀錄依本地日期彙整', () => {
+  const at = (d: number, h: number) => new Date(2026, 0, d, h).getTime()
+  const d = daily([res('あ', 500, 0, 'passed', at(1, 23)), res('い', 900, 1, 'passed', at(2, 0)), res('う', 700, 0, 'passed', at(2, 9))])
+  expect(d.map((x) => [x.date, x.total, x.rate, x.medianMs])).toEqual([['2026-01-02', 2, .5, 700], ['2026-01-01', 1, 1, 500]])
+})
+
+test('備份可還原、不重複，並拒絕無關檔案', () => {
+  const a = res('あ', 500, 0, 'passed', 1), b = res('ア', 500, 0, 'passed', 2)
+  expect(mergeLog([a], exportLog([a, b]))).toEqual({ log: [a, b], added: 1 })
+  expect(mergeLog([a], JSON.stringify({ app: 'kana-reflex', results: [{ ...b, face: '<b>' }, null, { ...b, at: 'x' }] })).added).toBe(0)
+  expect(() => mergeLog([], '{"trials":[]}')).toThrow('不是練習紀錄檔')
+  expect(() => mergeLog([], 'x')).toThrow('不是練習紀錄檔')
 })
 
 test('練習結果：誤判不算錯，跳過要加強', () => {
