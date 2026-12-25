@@ -8,6 +8,8 @@
 - 連錯 3 次會顯示讀音，也可以跳過，或在 app 誤判時按「我念對了」。
 - 首頁的「辨識測試」可以測量辨識準確率，並匯出錄音供調校。
 
+線上版：<https://johnnyd7773.github.io/kana-reflex/>
+
 ## 執行
 
 需要 Node.js 22 以上。
@@ -40,3 +42,7 @@ Windows 也可以直接雙擊 `start.bat` 啟動手機模式。
 ## 使用的模型
 
 [japanese-hubert-base-phoneme-ctc](https://huggingface.co/prj-beatrice/japanese-hubert-base-phoneme-ctc)（Apache-2.0），使用 [charsiu-js 的 INT8 ONNX 版本](https://huggingface.co/mnaoizyyy/charsiu-js-models)。
+
+## 部署
+
+推送到 `main` 後，GitHub Actions 會自動測試、建置並部署到 GitHub Pages。Pages 無法設定模型多執行緒所需的標頭，因此由 `public/sw.js` 補上。
