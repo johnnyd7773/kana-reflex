@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Microphone } from './audio/microphone'
 import { listenFor, loadEngine } from './engines/listen'
+import { knows } from './engines/voice'
 import { saveClip } from './clips'
 import { buildDeck, buildWeakDeck } from './deck'
 import { loadLog, saveResult } from './log'
@@ -40,7 +41,7 @@ export function Practice({ mode, weakOnly, onExit }: { mode: Mode; weakOnly: boo
       try {
         mic = await Microphone.open()
         const engine = await loadEngine((s) => { if (!disposed) setStatus(s) })
-        const voice = await activeVoiceModel()
+        const model = await activeVoiceModel()
         if (disposed) return
         document.addEventListener('visibilitychange', onHide)
         lock = await (navigator as any).wakeLock?.request('screen').catch(() => null)
@@ -48,7 +49,7 @@ export function Practice({ mode, weakOnly, onExit }: { mode: Mode; weakOnly: boo
         if (!deck.length) { setStatus('目前沒有需要加強的字'); return }
         void navigator.storage?.persist?.() // 降低瀏覽器自動清掉紀錄的機會
         for (let i = 0; i < deck.length && !ctl.signal.aborted; i++) {
-          const r = await playCard(deck[i], i, deck.length, mic, engine, voice)
+          const r = await playCard(deck[i], i, deck.length, mic, engine, model && knows(model, deck[i].kana) ? model : null)
           if (!r) break
           done.push(r)
           saveResult(r)

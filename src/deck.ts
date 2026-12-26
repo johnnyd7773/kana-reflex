@@ -5,6 +5,7 @@ import { toKatakana, type Card, type CardResult, type Mode } from './practice'
 export const ROUND = 46
 const COPIES: Record<Level, number> = { weak: 3, learning: 2, new: 1, mastered: 1 }
 const REVIEW = 8 // 每輪至少留這麼多張給已熟練的字，避免忘記
+const FRESH = 12 // 弱項很多時，每輪仍至少介紹這麼多個沒練過的字
 const GAP = 3    // 同一個字盡量至少隔幾張
 
 export function cardsOf(mode: Mode): Card[] {
@@ -20,10 +21,11 @@ export function buildDeck(mode: Mode, log: CardResult[]): Card[] {
   const at = (l: Level) => cards.filter((c) => levels.get(c.face)!.level === l)
   const known = at('mastered')
   const review = known.slice(0, REVIEW)
+  const fresh = at('new')
   // 每張先排第 1 次，再排第 2、3 次；弱項優先
-  const wanted: Card[] = []
-  for (let n = 0; n < 3; n++)
-    for (const l of ['weak', 'learning', 'new'] as const) if (COPIES[l] > n) wanted.push(...at(l))
+  const wanted = [...fresh.slice(0, FRESH), ...at('weak'), ...at('learning'), ...fresh.slice(FRESH)]
+  for (let n = 1; n < 3; n++)
+    for (const l of ['weak', 'learning'] as const) if (COPIES[l] > n) wanted.push(...at(l))
   const deck = [...wanted.slice(0, ROUND - review.length), ...review]
   deck.push(...known.slice(REVIEW, REVIEW + ROUND - deck.length))
   return spread(deck)

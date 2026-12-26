@@ -2,10 +2,10 @@ import { strFromU8, unzipSync } from 'fflate'
 import { expect, test } from 'vitest'
 import { encodeWav } from './audio/wav'
 import { zipClips } from './clips'
-import { KANA, sameSound } from './kana'
+import { DAKUON, KANA, sameSound, SEION } from './kana'
 import { extraOutput, pool, SEGMENTS, voicedSpan } from './engines/features'
-import { judgeVoice, trainVoice } from './engines/voice'
-import { checkVoice, type VoiceClip } from './voiceProfile'
+import { judgeVoice, knows, trainVoice } from './engines/voice'
+import { checkVoice, SETS, usableClips, type VoiceClip } from './voiceProfile'
 import { judge, TOLERANCE } from './engines/judge'
 import { vowelBrightness } from './audio/vowel'
 import { buildDeck, buildWeakDeck } from './deck'
@@ -19,9 +19,13 @@ import { summarize, type Trial } from './stats'
 
 const k = (c: string) => KANA.find((x) => x.kana === c)!
 
-test('46 個清音，音素都在模型詞彙表內', () => {
-  expect(KANA).toHaveLength(46)
-  expect(KANA.map((x) => x.kana).join('')).toBe('あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん')
+test('46 個清音與 25 個濁音、半濁音，音素都在模型詞彙表內', () => {
+  expect(KANA).toHaveLength(71)
+  expect(DAKUON.map((x) => x.kana).join('')).toBe('がぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽ')
+  expect(DAKUON.map((x) => x.romaji).join(' ')).toBe('ga gi gu ge go za ji zu ze zo da ji zu de do ba bi bu be bo pa pi pu pe po')
+  expect(sameSound(k('じ'), k('ぢ')) && sameSound(k('ず'), k('づ'))).toBe(true)
+  expect(sameSound(k('か'), k('が'))).toBe(false)
+  expect(SEION.map((x) => x.kana).join('')).toBe('あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん')
   expect(k('ゆ')).toEqual({ kana: 'ゆ', romaji: 'yu', phones: ['y', 'u'] })
   for (const x of KANA) for (const p of x.phones) expect(VOCAB[p], x.kana).toBeGreaterThan(0)
   expect(sameSound(k('お'), k('を'))).toBe(true)
@@ -81,14 +85,14 @@ const res = (face: string, reactionMs: number | null, misses = 0, outcome: CardR
   ({ face, kana: KANA.find((x) => x.kana === face || toKatakana(x.kana) === face)!.kana, misses, outcome, reactionMs, at })
 const times = <T,>(n: number, x: T) => Array.from({ length: n }, () => x)
 
-test('第一次練習：每個音各一張', () => {
+test('第一次練習：不重複出同一個字', () => {
   for (const mode of ['hiragana', 'katakana'] as const) {
     const deck = buildDeck(mode, [])
     expect(new Set(deck.map((c) => c.face)).size).toBe(46)
     expect(deck.every((c) => /[ァ-ヶ]/.test(c.face) === (mode === 'katakana'))).toBe(true)
   }
   expect(new Set(buildDeck('mixed', []).map((c) => c.face)).size).toBe(46)
-  expect(toKatakana('をんふ')).toBe('ヲンフ')
+  expect(toKatakana('をんふがぢぱ')).toBe('ヲンフガヂパ')
 })
 
 test('熟練度分級，且進步後會脫離弱項', () => {
@@ -122,6 +126,15 @@ test('弱項更常出現，熟練的字仍會抽查，且不會連續重複', ()
   const mostlyWeak = buildDeck('mixed', [...faces.map((f) => res(f, 600, 2)), ...faces.flatMap((f) => times(3, res(toKatakana(f), 600)))])
   expect(mostlyWeak.filter((c) => /[ァ-ヶ]/.test(c.face))).toHaveLength(8)
   expect(buildDeck('hiragana', faces.flatMap((f) => times(3, res(f, 600))))).toHaveLength(46)
+})
+
+test('清音還沒熟練時，每輪仍會介紹濁音', () => {
+  const log = SEION.map((x) => res(x.kana, 1500))
+  const fresh = new Set(DAKUON.map((x) => x.kana))
+  const deck = buildDeck('hiragana', log)
+  expect(deck).toHaveLength(46)
+  expect(deck.filter((c) => fresh.has(c.face))).toHaveLength(12)
+  expect(buildDeck('katakana', [])).toHaveLength(46)
 })
 
 test('加強弱項：最弱 10 個字各兩次', () => {
@@ -167,12 +180,26 @@ test('個人化分類器學會各音，並找出不一致的錄音', () => {
   const make = (x: typeof KANA[number]) => Float32Array.from(center.get(x.phones.join(' '))!, (v) => v + rnd() * .2)
   const clips: VoiceClip[] = [1, 2, 3].flatMap((round) => KANA.map((x) => ({ key: `${round}-${x.kana}`, round, kana: x.kana, at: 0, wav: new Uint8Array(), x: make(x) })))
   const model = trainVoice(clips.map((c) => ({ phones: k(c.kana).phones.join(' '), x: c.x })))
-  expect(model.classes).toHaveLength(45) // お、を 同音
+  expect(model.classes).toHaveLength(68) // お／を、じ／ぢ、ず／づ 同音
   for (const x of KANA) expect(judgeVoice(model, x, make(x)).accepted, x.kana).toBe(true)
   expect(judgeVoice(model, k('ろ'), make(k('の')))).toMatchObject({ accepted: false, heard: 'no' })
-  expect(checkVoice(clips)).toEqual({ accepted: 138, total: 138, unstable: [] })
+  expect(checkVoice(clips)).toEqual({ accepted: 213, total: 213, unstable: [] })
   clips.find((c) => c.key === '2-ろ')!.x = make(k('の'))
   expect(checkVoice(clips).unstable.map((u) => u.kana)).toContain('ろ')
+})
+
+test('只錄完清音的校正仍可使用，濁音整組錄完才加入', () => {
+  const clips = (set: typeof KANA) => [1, 2, 3].flatMap((round) => set.map((x): VoiceClip => ({ key: `${round}-${x.kana}`, round, kana: x.kana, at: 0, wav: new Uint8Array(), x: Float32Array.from([x.kana.charCodeAt(0), round]) })))
+  const seion = clips(SETS.seion), dakuon = clips(SETS.dakuon)
+  expect(seion).toHaveLength(138); expect(dakuon).toHaveLength(69)
+  expect(usableClips(seion)).toHaveLength(138)
+  expect(usableClips([...dakuon.slice(1), ...seion])).toHaveLength(138)
+  expect(usableClips([...dakuon, ...seion])).toHaveLength(207)
+  expect(usableClips([...dakuon, ...seion.slice(1)])).toHaveLength(0)
+  const m = trainVoice(seion.map((c) => ({ phones: k(c.kana).phones.join(' '), x: c.x })))
+  expect(knows(m, k('か'))).toBe(true); expect(knows(m, k('が'))).toBe(false)
+  const both = trainVoice([...seion, ...dakuon].map((c) => ({ phones: k(c.kana).phones.join(' '), x: c.x })))
+  for (const x of KANA) expect(knows(both, x), x.kana).toBe(true)
 })
 
 test('每天的紀錄依本地日期彙整', () => {

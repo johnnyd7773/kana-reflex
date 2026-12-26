@@ -2,10 +2,11 @@ import { strToU8, zipSync } from 'fflate'
 import { encodeWav } from './audio/wav'
 import { run } from './db'
 import { judgeVoice, trainVoice, type VoiceModel } from './engines/voice'
-import { KANA, type Kana } from './kana'
+import { DAKUON, KANA, SEION, type Kana } from './kana'
 
 export const ROUNDS = 3
-export const TOTAL = ROUNDS * KANA.length
+/** 分兩組校正，先完成清音就能使用。ぢ、づ 與 じ、ず 同音，不必重複錄 */
+export const SETS = { seion: SEION, dakuon: DAKUON.filter((k) => !'ぢづ'.includes(k.kana)) }
 
 /** 聲音校正的一段錄音，只存在這個瀏覽器 */
 export interface VoiceClip { key: string; round: number; kana: string; at: number; wav: Uint8Array<ArrayBuffer>; x: Float32Array<ArrayBuffer> }
@@ -29,11 +30,17 @@ export async function saveVoiceClip(round: number, kana: Kana, samples: Float32A
 export async function deleteVoiceClip(key: string) { await run('voice', 'readwrite', (s) => s.delete(key)); cached = null }
 export async function deleteVoice() { await run('voice', 'readwrite', (s) => s.clear()); cached = null }
 
+export const clipsOf = (set: Kana[], clips: VoiceClip[]) => clips.filter((c) => set.some((k) => k.kana === c.kana))
+export const isComplete = (set: Kana[], clips: VoiceClip[]) => clipsOf(set, clips).length >= ROUNDS * set.length
+/** 只用整組錄完的錄音；清音是基礎，沒錄完就還不能用 */
+export const usableClips = (clips: VoiceClip[]) =>
+  (isComplete(SETS.seion, clips) ? Object.values(SETS).filter((s) => isComplete(s, clips)).flatMap((s) => clipsOf(s, clips)) : [])
+
 const train = (clips: VoiceClip[]) => trainVoice(clips.map((c) => ({ phones: byKana.get(c.kana)!.phones.join(' '), x: c.x })))
 
-/** 校正完成時回傳專屬分類器，否則為 null */
+/** 至少完成清音時回傳專屬分類器，否則為 null */
 export function loadVoiceModel(): Promise<VoiceModel | null> {
-  cached ??= loadVoiceClips().then((clips) => (clips.length >= TOTAL ? train(clips) : null))
+  cached ??= loadVoiceClips().then(usableClips).then((clips) => (clips.length ? train(clips) : null))
     .catch(() => { cached = null; return null })
   return cached
 }

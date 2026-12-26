@@ -4,16 +4,17 @@ import { speakKana } from './audio/speak'
 import { download } from './download'
 import { judgeClip } from './engines/judge'
 import { loadEngine } from './engines/listen'
-import { KANA, shuffle, type Kana } from './kana'
+import { shuffle, type Kana } from './kana'
 import { micError } from './PracticeScreen'
 import {
-  checkVoice, deleteVoice, deleteVoiceClip, isVoiceEnabled, loadVoiceClips, ROUNDS, saveVoiceClip, setVoiceEnabled, TOTAL, zipVoice,
+  checkVoice, clipsOf, deleteVoice, deleteVoiceClip, isComplete, isVoiceEnabled, loadVoiceClips, ROUNDS, saveVoiceClip, SETS, setVoiceEnabled,
+  usableClips, zipVoice,
   type VoiceCheck, type VoiceClip,
 } from './voiceProfile'
 
 type Phase = 'demo' | 'listening' | 'checking' | 'doubt'
 type Action = 'replay' | 'undo' | 'keep' | 'retry'
-interface View { kana: Kana; round: number; done: number; phase: Phase; heard: string; canUndo: boolean; noDemo: boolean }
+interface View { kana: Kana; round: number; done: number; total: number; phase: Phase; heard: string; canUndo: boolean; noDemo: boolean }
 
 export function Calibration({ onExit }: { onExit: () => void }) {
   const [clips, setClips] = useState<VoiceClip[] | null>(null)
@@ -29,12 +30,14 @@ export function Calibration({ onExit }: { onExit: () => void }) {
     try {
       const all = await loadVoiceClips()
       setClips(all)
-      setCheck(all.length >= TOTAL ? checkVoice(all) : null)
+      const usable = usableClips(all)
+      setCheck(usable.length ? checkVoice(usable) : null)
     } catch { setClips([]); setStatus('這個瀏覽器無法保存錄音，因此不能校正') }
   }
   useEffect(() => { void refresh(); return () => run.current?.abort() }, [])
 
-  async function start() {
+  async function start(set: Kana[]) {
+    const total = ROUNDS * set.length
     const ctl = new AbortController()
     run.current = ctl
     const onHide = () => { if (document.hidden) ctl.abort() }
@@ -51,9 +54,9 @@ export function Calibration({ onExit }: { onExit: () => void }) {
       void navigator.storage?.persist?.()
       const have = new Set((await loadVoiceClips()).map((c) => c.key))
       // 只錄還缺的，中斷後可以接著錄
-      const todo = Array.from({ length: ROUNDS }, (_, r) => shuffle(KANA).map((kana) => ({ kana, round: r + 1 }))).flat()
+      const todo = Array.from({ length: ROUNDS }, (_, r) => shuffle(set).map((kana) => ({ kana, round: r + 1 }))).flat()
         .filter((t) => !have.has(`${t.round}-${t.kana.kana}`))
-      let done = TOTAL - todo.length
+      let done = total - todo.length
       let demo = true, noDemo = false
       for (let i = 0; i < todo.length && !ctl.signal.aborted;) {
         const { kana, round } = todo[i]
@@ -63,7 +66,7 @@ export function Calibration({ onExit }: { onExit: () => void }) {
         let action = null as Action | null
         let decide: (() => void) | null = null
         act.current = (a) => { action = a; if (decide) decide(); else one.abort() }
-        const show = (phase: Phase, heard = '') => setView({ kana, round, done, phase, heard, canUndo: i > 0, noDemo })
+        const show = (phase: Phase, heard = '') => setView({ kana, round, done, total, phase, heard, canUndo: i > 0, noDemo })
         try {
           if (demo) { show('demo'); noDemo = !(await speakKana(kana.kana, one.signal)) && !one.signal.aborted }
           demo = true
@@ -107,12 +110,19 @@ export function Calibration({ onExit }: { onExit: () => void }) {
   async function redo(kana: string[]) {
     await Promise.all((clips ?? []).filter((c) => kana.includes(c.kana)).map((c) => deleteVoiceClip(c.key)))
     await refresh()
-    void start()
+    void start(hasDakuon ? [...SETS.seion, ...SETS.dakuon] : SETS.seion)
   }
 
   async function clear() {
     if (!confirm('刪除所有校正錄音？之後會改回通用辨識，刪除後無法復原。')) return
     await deleteVoice(); setStatus('已刪除'); await refresh()
+  }
+
+  const all = clips ?? []
+  const complete = isComplete(SETS.seion, all), hasDakuon = isComplete(SETS.dakuon, all)
+  const startButton = (set: Kana[], label: string) => {
+    const n = clipsOf(set, all).length
+    return <button className="primary" disabled={busy || !clips} onClick={() => void start(set)}>{busy ? status : n ? `繼續（${n} / ${ROUNDS * set.length}）` : label}</button>
   }
 
   if (view) {
@@ -121,10 +131,10 @@ export function Calibration({ onExit }: { onExit: () => void }) {
     return (
       <main className={`drill ${phase}`}>
         <div className="top">
-          <span>第 {view.round} 輪・{view.done + 1} / {TOTAL}</span>
+          <span>第 {view.round} 輪・{view.done + 1} / {view.total}</span>
           <button className="plain" onClick={() => run.current?.abort()}>暫停</button>
         </div>
-        <progress value={view.done} max={TOTAL} aria-label="校正進度" />
+        <progress value={view.done} max={view.total} aria-label="校正進度" />
         <div className="card" lang="ja">{kana.kana}<small lang="en">{kana.romaji}</small></div>
         <p className="status" aria-live="polite">{message}</p>
         <p className="last">{view.noDemo && '這支裝置沒有日文示範音，請照羅馬字念'}</p>
@@ -143,22 +153,27 @@ export function Calibration({ onExit }: { onExit: () => void }) {
     )
   }
 
-  const count = clips?.length ?? 0
-  const complete = count >= TOTAL
+  const count = all.length
   return (
     <main>
       <button className="plain" onClick={onExit}>← 返回</button>
       <h1>聲音校正</h1>
       {!complete && <>
-        <p>跟著示範音把 46 個音各念 {ROUNDS} 次，app 會學會你的聲音，判斷更準也更快。</p>
+        <p>跟著示範音把 {SETS.seion.length} 個清音各念 {ROUNDS} 次，app 會學會你的聲音，判斷更準也更快。濁音和半濁音之後再補錄。</p>
         <ul>
           <li>找個安靜的地方，用平常練習的距離和音量念。</li>
           <li>先聽示範再念。念錯的音也會被學起來，錄壞了請按「重錄上一個」。</li>
-          <li>共 {TOTAL} 次，可以隨時暫停，下次接著錄。</li>
+          <li>共 {ROUNDS * SETS.seion.length} 次，可以隨時暫停，下次接著錄。</li>
         </ul>
-        <button className="primary" disabled={busy || !clips} onClick={() => void start()}>{busy ? status : count ? `繼續（${count} / ${TOTAL}）` : '開始校正'}</button>
+        {startButton(SETS.seion, '開始校正')}
       </>}
       {!busy && status && <p className="status" role="status">{status}</p>}
+      {complete && !hasDakuon && <>
+        <h2>補錄濁音和半濁音</h2>
+        <p>清音已校正。が、ざ、ぱ 這類的音目前使用通用辨識，比較容易判錯，補錄後才會用你的聲音判斷。</p>
+        <p>共 {ROUNDS * SETS.dakuon.length} 次，可以隨時暫停。ぢ、づ 和 じ、ず 同音，不用另外錄。</p>
+        {startButton(SETS.dakuon, '開始補錄')}
+      </>}
       {complete && check && <>
         <label className="switch">
           <input type="checkbox" checked={enabled} onChange={(e) => { setVoiceEnabled(e.target.checked); setEnabled(e.target.checked) }} />

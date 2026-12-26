@@ -47,6 +47,9 @@ export function voiceScores(m: VoiceModel, x: Float32Array): number[] {
   return m.weights.map((w) => { let s = 0; for (let d = 0; d < z.length; d++) s += w[d] * z[d]; return s })
 }
 
+/** 這個音是否錄過校正；沒錄過就要改用通用辨識 */
+export const knows = (m: VoiceModel, k: Kana) => m.classes.includes(k.phones.join(' '))
+
 export function judgeVoice(m: VoiceModel, target: Kana, x: Float32Array): Verdict {
   const s = voiceScores(m, x)
   const best = s.indexOf(Math.max(...s))

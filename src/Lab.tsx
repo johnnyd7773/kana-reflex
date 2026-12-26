@@ -7,7 +7,7 @@ import { download } from './download'
 import { listenFor, loadEngine } from './engines/listen'
 import type { PhonemeEngine } from './engines/phoneme'
 import { listenWebSpeech, matches, webSpeechAvailable } from './engines/webSpeech'
-import type { VoiceModel } from './engines/voice'
+import { knows, type VoiceModel } from './engines/voice'
 import { loadVoiceModel } from './voiceProfile'
 import { summarize, type EngineId, type Task, type Trial } from './stats'
 
@@ -32,6 +32,8 @@ export function Lab({ onExit }: { onExit: () => void }) {
   const [busy, setBusy] = useState(false)
   const [voice, setVoice] = useState<VoiceModel | null>(null)
   useEffect(() => { void loadVoiceModel().then((v) => { setVoice(v); if (v) setEngine('voice') }) }, [])
+  // 聲音校正只測已錄過的音
+  const pool = KANA.filter((k) => engine !== 'voice' || (voice && knows(voice, k)))
   const phoneme = useRef<PhonemeEngine | null>(null)
   const run = useRef<AbortController | null>(null)
   const skip = useRef<AbortController | null>(null)
@@ -54,10 +56,10 @@ export function Lab({ onExit }: { onExit: () => void }) {
         phoneme.current = await loadEngine(setStatus)
       }
       lock = await (navigator as any).wakeLock?.request('screen').catch(() => null)
-      const deck = shuffle(KANA)
+      const deck = shuffle(pool)
       for (let i = 0; i < deck.length && !ctl.signal.aborted; i++) {
         const target = deck[i]
-        const spoken = task === 'correct' ? target : shuffle(KANA.filter((k) => !sameSound(k, target)))[0]
+        const spoken = task === 'correct' ? target : shuffle(pool.filter((k) => !sameSound(k, target)))[0]
         setCard({ target, spoken, index: i + 1, total: deck.length })
         setStatus('請念出來')
         const one = new AbortController()
@@ -158,7 +160,7 @@ export function Lab({ onExit }: { onExit: () => void }) {
         <label><input type="radio" name="task" checked={task === 'correct'} onChange={() => setTask('correct')} /><span>念對<small>照字卡念，看 app 會不會誤判你念錯</small></span></label>
         <label><input type="radio" name="task" checked={task === 'wrong'} onChange={() => setTask('wrong')} /><span>故意念錯<small>念另一個音，看 app 抓不抓得到</small></span></label>
       </fieldset>
-      <button className="primary" disabled={busy} onClick={start}>{busy ? status : '開始（46 題）'}</button>
+      <button className="primary" disabled={busy} onClick={start}>{busy ? status : `開始（${pool.length} 題）`}</button>
       {!busy && status && <p className="status">{status}</p>}
 
       <h2>累計成績</h2>
